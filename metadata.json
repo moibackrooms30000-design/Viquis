@@ -1,0 +1,6 @@
+{
+  "name": "Viquis",
+  "description": "Asistente de inteligencia artificial amigable y profesional en español con voz, visión y modos de ayuda.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
