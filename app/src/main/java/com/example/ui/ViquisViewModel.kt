@@ -7,17 +7,24 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.BanUiState
+import com.example.data.BlockedWordCategory
 import com.example.data.ChatAttachment
 import com.example.data.ConversationEntity
 import com.example.data.GenerationState
+import com.example.data.FREE_PLAN_IMAGE_LIMIT
+import com.example.data.MemoryProvider
+import com.example.data.MemoryUiState
 import com.example.data.SafetyCheckResult
 import com.example.data.TrialStatus
 import com.example.data.TrialUiState
 import com.example.data.UiMessage
 import com.example.data.UsageStats
 import com.example.data.ViquisAiRepository
+import com.example.data.ViquisBanManager
 import com.example.data.ViquisDatabase
 import com.example.data.ViquisHistoryRepository
+import com.example.data.ViquisMemoryManager
 import com.example.data.ViquisMode
 import com.example.data.ViquisSafetyPolicy
 import com.example.data.ViquisSettingsManager
@@ -57,6 +64,8 @@ class ViquisViewModel(application: Application) : AndroidViewModel(application) 
     private val aiRepo = ViquisAiRepository()
     private val trialManager = ViquisTrialManager(application)
     private val settingsManager = ViquisSettingsManager(application)
+    private val memoryManager = ViquisMemoryManager(application)
+    private val banManager = ViquisBanManager(application)
 
     private val _activeConversationId = MutableStateFlow<Long?>(null)
     val activeConversationId: StateFlow<Long?> = _activeConversationId.asStateFlow()
@@ -122,11 +131,77 @@ class ViquisViewModel(application: Application) : AndroidViewModel(application) 
     private val _trialState = MutableStateFlow(trialManager.getState())
     val trialState: StateFlow<TrialUiState> = _trialState.asStateFlow()
 
+    private val _memoryState = MutableStateFlow(memoryManager.getState())
+    val memoryState: StateFlow<MemoryUiState> = _memoryState.asStateFlow()
+
+    private val _banState = MutableStateFlow(banManager.getState())
+    val banState: StateFlow<BanUiState> = _banState.asStateFlow()
+
+    private val _blockedWordNotice = MutableStateFlow<String?>(null)
+    val blockedWordNotice: StateFlow<String?> = _blockedWordNotice.asStateFlow()
+
     private var streamingJob: Job? = null
+
+    fun clearBlockedWordNotice() {
+        _blockedWordNotice.value = null
+    }
+
+    fun refreshBanState() {
+        _banState.value = banManager.getState()
+    }
 
     fun refreshTrialState() {
         _trialState.value = trialManager.getState()
         _usageStats.value = settingsManager.getUsageStats()
+        _memoryState.value = memoryManager.getState()
+        _banState.value = banManager.getState()
+    }
+
+    fun setMemoryEnabled(enabled: Boolean) {
+        _memoryState.value = memoryManager.setEnabled(enabled)
+    }
+
+    fun selectMemoryProvider(provider: MemoryProvider) {
+        _memoryState.value = memoryManager.setProvider(provider)
+    }
+
+    fun addMemoryEntry(text: String, source: MemoryProvider) {
+        _memoryState.value = memoryManager.addSingleEntry(text, source)
+    }
+
+    fun importMemoryText(rawText: String, source: MemoryProvider): Int {
+        val (updated, count) = memoryManager.importBulkMemory(rawText, source)
+        _memoryState.value = updated
+        return count
+    }
+
+    fun importMemoryDocument(uri: Uri, source: MemoryProvider, onResult: (Int) -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val raw = withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
+                        BufferedReader(InputStreamReader(stream)).readText()
+                    }.orEmpty().take(MAX_DOC_CHARS * 4)
+                }
+                val added = importMemoryText(raw, source)
+                if (added > 0) {
+                    onResult(added)
+                } else {
+                    onError("No se encontraron recuerdos nuevos en el archivo.")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to import memory document", e)
+                onError("No se pudo leer el archivo de memoria.")
+            }
+        }
+    }
+
+    fun deleteMemoryEntry(id: Long) {
+        _memoryState.value = memoryManager.deleteEntry(id)
+    }
+
+    fun clearAllMemory() {
+        _memoryState.value = memoryManager.clearAll()
     }
 
     fun selectVoicePreset(preset: VoicePreset) {
@@ -160,7 +235,20 @@ class ViquisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onInputChanged(value: String) {
-        _inputText.value = value
+        val filtered = ViquisSafetyPolicy.filterForbiddenWords(value)
+        _inputText.value = filtered.sanitizedText
+        if (filtered.removedCount > 0) {
+            val labels = filtered.blockedCategories.joinToString(", ") { it.label }
+            _blockedWordNotice.value = "Palabra bloqueada ($labels): no está permitido escribirla."
+            if (BlockedWordCategory.SELF_HARM in filtered.blockedCategories) {
+                _generationState.value = GenerationState.SafetyBlocked(
+                    title = ViquisSafetyPolicy.CRISIS_HELP_TITLE,
+                    message = ViquisSafetyPolicy.CRISIS_HELP_MESSAGE,
+                    isCrisis = true,
+                    helpResource = ViquisSafetyPolicy.CRISIS_HELP_RESOURCE,
+                )
+            }
+        }
     }
 
     fun setListening(listening: Boolean) {
@@ -218,7 +306,7 @@ class ViquisViewModel(application: Application) : AndroidViewModel(application) 
                     } else {
                         "${_inputText.value.trim()}\n\n"
                     }
-                    _inputText.value = prefix + extracted
+                    onInputChanged(prefix + extracted)
                 } else {
                     onError("El documento está vacío o no contiene texto legible.")
                 }
@@ -284,6 +372,7 @@ class ViquisViewModel(application: Application) : AndroidViewModel(application) 
         promptOverride: String? = null,
         modeOverride: ViquisMode? = null,
         onCompletedReply: ((String) -> Unit)? = null,
+        onStatusMessage: ((String) -> Unit)? = null,
     ) {
         if (modeOverride != null) {
             _selectedMode.value = modeOverride
@@ -292,19 +381,93 @@ class ViquisViewModel(application: Application) : AndroidViewModel(application) 
         val pendingAttachment = _attachment.value
         if (rawText.isEmpty() && pendingAttachment == null) return
 
+        // Creator unlock command: lifts an active ban without exposing the phrase in the banner
+        if (ViquisSafetyPolicy.isCreatorUnlockPhrase(rawText)) {
+            val wasBanned = banManager.getState().isBanned
+            _banState.value = banManager.clearBanForCreator()
+            _inputText.value = ""
+            _attachment.value = null
+            _blockedWordNotice.value = null
+            _generationState.value = GenerationState.Idle
+            val feedback = if (wasBanned) {
+                "Baneo eliminado. Acceso restablecido."
+            } else {
+                "No hay ningún baneo activo."
+            }
+            onStatusMessage?.invoke(feedback)
+            return
+        }
+
+        val currentBan = banManager.getState()
+        _banState.value = currentBan
+        if (currentBan.isBanned) {
+            val banTitle = if (currentBan.isAntiCheat) {
+                "Sistema antitrampa activo"
+            } else {
+                "Cuenta temporalmente suspendida"
+            }
+            val banDetail = currentBan.reason?.takeIf { it.isNotBlank() }
+                ?: "Infracción por contenido sexual explícito (infracción #${currentBan.strikeCount})."
+            _generationState.value = GenerationState.SafetyBlocked(
+                title = banTitle,
+                message = "No puedes enviar mensajes por ${currentBan.remainingLabel}. $banDetail",
+            )
+            return
+        }
+
         // Pre-send safety check (never sends prohibited content or saves it to history)
         val safetyResult = ViquisSafetyPolicy.checkInput(rawText)
         if (safetyResult is SafetyCheckResult.Blocked) {
             streamingJob?.cancel()
             _inputText.value = ""
             _attachment.value = null
-            _generationState.value = GenerationState.SafetyBlocked(
-                title = safetyResult.title,
-                message = safetyResult.message,
-                isCrisis = safetyResult.isCrisis,
-                helpResource = safetyResult.helpResource,
-            )
+            if (safetyResult.isPornography) {
+                val updatedBan = banManager.recordPornographyViolation()
+                _banState.value = updatedBan
+                val nextWarning = if (updatedBan.strikeCount == 1) {
+                    " Si vuelve a ocurrir, el baneo será de 3 horas."
+                } else {
+                    " Las reincidencias aplican un baneo de 3 días."
+                }
+                _generationState.value = GenerationState.SafetyBlocked(
+                    title = "Baneo temporal de ${updatedBan.tierLabel}",
+                    message = "${safetyResult.message} Infracción #${updatedBan.strikeCount}: acceso bloqueado durante ${updatedBan.tierLabel}.${nextWarning}",
+                    isCrisis = false,
+                )
+            } else {
+                _generationState.value = GenerationState.SafetyBlocked(
+                    title = safetyResult.title,
+                    message = safetyResult.message,
+                    isCrisis = safetyResult.isCrisis,
+                    helpResource = safetyResult.helpResource,
+                )
+            }
             return
+        }
+
+        val hasImgPending = pendingAttachment?.isImage == true
+        val currentTrial = trialManager.getState()
+        val currentUsage = settingsManager.getUsageStats()
+        if (hasImgPending) {
+            val limitExceeded = if (currentTrial.status == TrialStatus.ACTIVE) {
+                currentTrial.imagesRemaining <= 0
+            } else {
+                currentUsage.windowImagesUsed >= FREE_PLAN_IMAGE_LIMIT
+            }
+            if (limitExceeded) {
+                _trialState.value = currentTrial
+                _usageStats.value = currentUsage
+                _attachment.value = null
+                _generationState.value = GenerationState.Error(
+                    message = if (currentTrial.status == TrialStatus.ACTIVE) {
+                        "Alcanzaste las ${currentTrial.imagesLimit} imágenes de tu prueba gratuita."
+                    } else {
+                        "Alcanzaste tu límite de $FREE_PLAN_IMAGE_LIMIT imágenes. ${currentUsage.resetTimeLabel}."
+                    },
+                    failedPrompt = rawText,
+                )
+                return
+            }
         }
 
         streamingJob?.cancel()
@@ -356,12 +519,14 @@ class ViquisViewModel(application: Application) : AndroidViewModel(application) 
                     null
                 }
 
+                val activeMemoryContext = _memoryState.value.buildSystemMemoryBlock()
                 val finalReply = aiRepo.streamReply(
                     historyMessages = priorHistory,
                     userText = visiblePrompt,
                     attachedBitmap = bitmap,
                     mode = mode,
                     tone = tone,
+                    memoryContext = activeMemoryContext,
                     onChunk = { accumulated ->
                         _generationState.value = GenerationState.Streaming(accumulated)
                     },

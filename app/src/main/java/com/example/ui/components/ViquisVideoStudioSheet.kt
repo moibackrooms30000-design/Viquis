@@ -80,6 +80,7 @@ import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.OutlineHairline
 import com.example.ui.theme.OutlineSubtle
 import com.example.ui.theme.SurfaceBubble
+import com.example.ui.theme.SurfaceButton
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.SurfaceSheet
 import com.example.ui.theme.TextPrimary
@@ -101,7 +102,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-private const val MAX_VIDEO_PHOTOS = 12
+private val FRUTINOVELA_TITLES = listOf(
+    "El Secreto de la Fresa",
+    "Traición en el Frutero",
+    "La Sandía Millonaria",
+    "Drama en la Licuadora",
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,6 +124,8 @@ fun ViquisVideoStudioSheet(
     var aspect by remember { mutableStateOf(VideoAspect.VERTICAL) }
     var secondsPerSlide by remember { mutableIntStateOf(3) }
     var titleOverlay by remember { mutableStateOf("") }
+    var preserveOriginal by remember { mutableStateOf(true) }
+    var isFrutinovela by remember { mutableStateOf(false) }
 
     var isExporting by remember { mutableStateOf(false) }
     var exportProgress by remember { mutableStateOf(0f) }
@@ -140,11 +148,10 @@ fun ViquisVideoStudioSheet(
     }
 
     val multiPhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(MAX_VIDEO_PHOTOS),
+        contract = ActivityResultContracts.PickMultipleVisualMedia(),
     ) { uris ->
         if (uris.isNotEmpty()) {
-            val merged = (selectedUris + uris).distinct().take(MAX_VIDEO_PHOTOS)
-            selectedUris = merged
+            selectedUris = (selectedUris + uris).distinct()
             exportResult = null
             exportError = null
         }
@@ -165,6 +172,8 @@ fun ViquisVideoStudioSheet(
                         aspect = aspect,
                         secondsPerSlide = secondsPerSlide,
                         titleOverlay = titleOverlay,
+                        preserveOriginal = preserveOriginal,
+                        isFrutinovela = isFrutinovela,
                     ),
                     onProgress = { progress -> exportProgress = progress },
                 )
@@ -253,7 +262,7 @@ fun ViquisVideoStudioSheet(
                         color = TextPrimary,
                     )
                     Text(
-                        text = "Crea un video MP4 real con tus fotos y transiciones",
+                        text = "Videos ilimitados · sin cambiar caras ni recortar fotos",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                     )
@@ -288,7 +297,7 @@ fun ViquisVideoStudioSheet(
                             modifier = Modifier.size(34.dp),
                         )
                         Text(
-                            text = "Elige de 1 a $MAX_VIDEO_PHOTOS fotos de tu galería",
+                            text = "Elige todas las fotos que quieras (videos ilimitados)",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary,
                             textAlign = TextAlign.Center,
@@ -301,7 +310,7 @@ fun ViquisVideoStudioSheet(
                             .padding(vertical = 8.dp)
                             .aspectRatio(previewRatio)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(SurfaceElevated),
+                            .background(ObsidianBlack),
                         contentAlignment = Alignment.Center,
                     ) {
                         Crossfade(
@@ -312,8 +321,26 @@ fun ViquisVideoStudioSheet(
                             GalleryThumbImage(
                                 uri = uri,
                                 sampleSize = 2,
+                                contentScale = if (preserveOriginal) ContentScale.Fit else ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )
+                        }
+                        if (isFrutinovela) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = SurfaceButton.copy(alpha = 0.88f),
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 8.dp)
+                                    .border(1.dp, ViquisRed.copy(alpha = 0.8f), RoundedCornerShape(14.dp)),
+                            ) {
+                                Text(
+                                    text = "FRUTINOVELA · CAP ${previewIndex + 1}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
                         }
                         if (titleOverlay.isNotBlank()) {
                             Box(
@@ -348,27 +375,42 @@ fun ViquisVideoStudioSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Fotos seleccionadas (${selectedUris.size}/$MAX_VIDEO_PHOTOS)",
+                    text = "Fotos (${selectedUris.size} · ilimitadas)",
                     style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary,
                 )
-                OutlinedButton(
-                    onClick = {
-                        multiPhotoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (selectedUris.isNotEmpty() && !isExporting) {
+                        OutlinedButton(
+                            onClick = {
+                                selectedUris = emptyList()
+                                exportResult = null
+                                exportError = null
+                            },
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.testTag("video_clear_photos_button"),
+                        ) {
+                            Text("Limpiar")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            multiPhotoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        enabled = !isExporting,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.testTag("video_pick_photos_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AddPhotoAlternate,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
                         )
-                    },
-                    enabled = !isExporting && selectedUris.size < MAX_VIDEO_PHOTOS,
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.testTag("video_pick_photos_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AddPhotoAlternate,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (selectedUris.isEmpty()) "Elegir fotos" else "Añadir más")
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (selectedUris.isEmpty()) "Elegir fotos" else "Añadir más")
+                    }
                 }
             }
 
@@ -505,6 +547,126 @@ fun ViquisVideoStudioSheet(
                                 ),
                                 color = if (active) ObsidianBlack else TextPrimary,
                             )
+                        }
+                    }
+                }
+            }
+
+            // Framing mode: preserve full original image (no crop / face changes) vs fill
+            Text(
+                text = "Encuadre de imagen",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(true to "Original intacto", false to "Llenar pantalla").forEach { (keepOrig, label) ->
+                    val active = preserveOriginal == keepOrig
+                    Surface(
+                        onClick = {
+                            if (!isExporting) {
+                                preserveOriginal = keepOrig
+                                exportResult = null
+                            }
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (active) TextPrimary else SurfaceElevated,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .border(
+                                1.dp,
+                                if (active) TextPrimary else OutlineHairline,
+                                RoundedCornerShape(18.dp),
+                            )
+                            .testTag(if (keepOrig) "video_frame_original" else "video_frame_fill"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = if (active) ObsidianBlack else TextPrimary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Frutinovela mode toggle + quick dramatic titles
+            Surface(
+                onClick = {
+                    if (!isExporting) {
+                        isFrutinovela = !isFrutinovela
+                        exportResult = null
+                    }
+                },
+                shape = RoundedCornerShape(18.dp),
+                color = if (isFrutinovela) SurfaceBubble else SurfaceElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .border(
+                        1.dp,
+                        if (isFrutinovela) ViquisRed.copy(alpha = 0.75f) else OutlineHairline,
+                        RoundedCornerShape(18.dp),
+                    )
+                    .testTag("video_frutinovela_toggle"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Modo Frutinovela",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                        )
+                        Text(
+                            text = "Agrega insignia de capítulo sobre cada escena sin tocar tus fotos",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                    Text(
+                        text = if (isFrutinovela) "Activo" else "Activar",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (isFrutinovela) ViquisRed else ViquisSkyBlue,
+                    )
+                }
+            }
+
+            if (isFrutinovela && !isExporting) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FRUTINOVELA_TITLES.forEach { preset ->
+                        Surface(
+                            onClick = {
+                                titleOverlay = preset
+                                exportResult = null
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = SurfaceElevated,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .border(1.dp, ViquisAmber.copy(alpha = 0.5f), RoundedCornerShape(16.dp)),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                Text(
+                                    text = preset,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextPrimary,
+                                )
+                            }
                         }
                     }
                 }
@@ -696,6 +858,7 @@ private fun GalleryThumbImage(
     uri: Uri,
     sampleSize: Int,
     modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
 ) {
     val context = LocalContext.current
     val bitmap by produceState<Bitmap?>(initialValue = null, uri, sampleSize) {
@@ -715,7 +878,7 @@ private fun GalleryThumbImage(
         Image(
             bitmap = bitmap!!.asImageBitmap(),
             contentDescription = "Foto seleccionada",
-            contentScale = ContentScale.Crop,
+            contentScale = contentScale,
             modifier = modifier,
         )
     } else {

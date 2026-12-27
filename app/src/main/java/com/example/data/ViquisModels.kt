@@ -49,6 +49,13 @@ enum class ViquisMode(
         accent = ViquisRed,
         instruction = "Propón ideas originales, viables y bien categorizadas. Añade pros rápidos para ayudar a decidir.",
     ),
+    FRUTINOVELA(
+        id = "frutinovela",
+        title = "Frutinovelas",
+        subtitle = "Guiones, escenas y drama con frutas",
+        accent = ViquisAmber,
+        instruction = "Eres guionista de Frutinovelas virales en español: historias dramáticas, divertidas y aptas para todo público protagonizadas por frutas (como Fresa Valentina, Plátano Ricardo, Sandía Doña Carmen, Limón Ácido o Uva Celosa). Entrega título llamativo, elenco corto y escenas con diálogos dramáticos, narrador y reacciones listas para convertir en video en Galería a video.",
+    ),
     ;
 
     companion object {
@@ -114,6 +121,11 @@ val ViquisStarters = listOf(
         prompt = "Dame 5 ideas prácticas y creativas para lanzar una marca personal o proyecto digital.",
         mode = ViquisMode.CREATIVE,
     ),
+    PromptStarter(
+        title = "Crear frutinovela",
+        prompt = "Crea un capítulo corto y dramático de Frutinovela con frutas (título, personajes, 3 escenas y final con suspenso listo para video).",
+        mode = ViquisMode.FRUTINOVELA,
+    ),
 )
 
 data class NoteTemplate(
@@ -142,6 +154,11 @@ val ViquisNoteTemplates = listOf(
         title = "Traducir al inglés",
         hint = "Traducción natural manteniendo el tono",
         promptPrefix = "Traduce al inglés de forma natural manteniendo un tono profesional y cercano:\n\n",
+    ),
+    NoteTemplate(
+        title = "Guion de frutinovela",
+        hint = "Capítulo corto con frutas listo para video",
+        promptPrefix = "Escribe un capítulo divertido y dramático de Frutinovela de 4 escenas listo para poner en Galería a video sobre:\n\n",
     ),
 )
 

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -434,6 +435,8 @@ fun ViquisModesSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ViquisConnectedAppsSheet(
+    memoryConnectedLabel: String?,
+    onOpenMemory: () -> Unit,
     onOpenVideoStudio: () -> Unit,
     onLaunchTool: (ConnectedAppTool) -> Unit,
     onInsertPrompt: (String) -> Unit,
@@ -465,6 +468,64 @@ fun ViquisConnectedAppsSheet(
                 color = TextSecondary,
             )
             Spacer(modifier = Modifier.height(6.dp))
+
+            // Memory bridge card for ChatGPT & Gemini
+            Surface(
+                onClick = {
+                    onDismiss()
+                    onOpenMemory()
+                },
+                shape = RoundedCornerShape(18.dp),
+                color = SurfaceBubble,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        if (memoryConnectedLabel != null) ViquisGreen.copy(alpha = 0.6f) else ViquisSkyBlue.copy(alpha = 0.55f),
+                        RoundedCornerShape(18.dp),
+                    )
+                    .testTag("apps_memory_card"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(ViquisSkyBlue.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Psychology,
+                            contentDescription = null,
+                            tint = if (memoryConnectedLabel != null) ViquisGreen else ViquisSkyBlue,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Memoria con ChatGPT o Gemini",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                        )
+                        Text(
+                            text = memoryConnectedLabel ?: "Importa y sincroniza tus recuerdos",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (memoryConnectedLabel != null) ViquisGreen else TextSecondary,
+                        )
+                    }
+                    Text(
+                        text = if (memoryConnectedLabel != null) "Activa" else "Conectar",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (memoryConnectedLabel != null) ViquisGreen else ViquisSkyBlue,
+                    )
+                }
+            }
 
             Surface(
                 onClick = {
@@ -668,6 +729,10 @@ fun ViquisBrandGuideSheet(
                 body = "\"Hola, soy Viquis. ¿Qué tienes en mente?\" · Breves, positivos y listos para ayudar desde la primera línea.",
             )
             GuideSectionCard(
+                title = "Creador de Viquis",
+                body = "Creada por el YouTuber countryballscanadaYT (580 suscriptores) · Usuario de Roblox: viquibamba.",
+            )
+            GuideSectionCard(
                 title = "Estructura de respuestas",
                 body = "1) Respuesta central directa en 1–2 frases.\n2) Puntos clave o pasos numerados claros.\n3) Pregunta o siguiente paso útil cuando sume valor.",
             )
@@ -839,12 +904,16 @@ fun ViquisNotesSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ViquisAttachSheet(
+    imagesUsed: Int,
+    imagesLimit: Int,
+    resetLabel: String,
     onPickImage: () -> Unit,
     onOpenVideoStudio: () -> Unit,
     onPickDocument: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val remaining = (imagesLimit - imagesUsed).coerceAtLeast(0)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -863,7 +932,48 @@ fun ViquisAttachSheet(
                 style = MaterialTheme.typography.headlineSmall,
                 color = TextPrimary,
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = SurfaceBubble,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        if (remaining == 0) ViquisRed.copy(alpha = 0.55f) else OutlineSubtle,
+                        RoundedCornerShape(14.dp),
+                    )
+                    .testTag("attach_image_limit_banner"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (remaining > 0) "Imágenes disponibles: $remaining" else "Límite de imágenes alcanzado",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (remaining > 0) TextSecondary else ViquisRed,
+                        )
+                        Text(
+                            text = "$imagesUsed / $imagesLimit usadas",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (remaining > 0) ViquisSkyBlue else ViquisRed,
+                        )
+                    }
+                    Text(
+                        text = resetLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextTertiary,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
 
             Surface(
                 onClick = {

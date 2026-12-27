@@ -16,9 +16,12 @@ private const val KEY_TOTAL_MESSAGES = "usage_total_messages"
 private const val KEY_TODAY_MESSAGES = "usage_today_messages"
 private const val KEY_LAST_DAY = "usage_last_day"
 private const val KEY_TOTAL_IMAGES = "usage_total_images"
+private const val KEY_WINDOW_IMAGES_USED = "usage_window_images_used"
+private const val KEY_IMAGE_WINDOW_START_MS = "usage_image_window_start_ms"
 private const val KEY_VIDEOS_CREATED = "usage_videos_created"
 
-const val FREE_PLAN_IMAGE_LIMIT = 40
+const val FREE_PLAN_IMAGE_LIMIT = 60
+const val IMAGE_LIMIT_RESET_MS = 24L * 60L * 60L * 1000L
 
 enum class VoicePreset(
     val id: String,
@@ -84,8 +87,25 @@ data class UsageStats(
     val totalMessages: Int = 0,
     val messagesToday: Int = 0,
     val totalImages: Int = 0,
+    val windowImagesUsed: Int = 0,
+    val resetRemainingMillis: Long = 0L,
     val videosCreated: Int = 0,
-)
+) {
+    val resetTimeLabel: String
+        get() {
+            if (windowImagesUsed <= 0 || resetRemainingMillis <= 0L) {
+                return "Se restablece cada 24 h"
+            }
+            val totalMinutes = (resetRemainingMillis / 60_000L).coerceAtLeast(1L)
+            val hours = totalMinutes / 60L
+            val minutes = totalMinutes % 60L
+            return when {
+                hours > 0L && minutes > 0L -> "Se restablece en ${hours}h ${minutes}m"
+                hours > 0L -> "Se restablece en ${hours}h"
+                else -> "Se restablece en ${minutes}m"
+            }
+        }
+}
 
 class ViquisSettingsManager(context: Context) {
 
@@ -133,31 +153,62 @@ class ViquisSettingsManager(context: Context) {
         return getVoiceSettings()
     }
 
-    fun getUsageStats(): UsageStats {
+    fun getUsageStats(nowMs: Long = System.currentTimeMillis()): UsageStats {
         val today = todayKey()
         val lastDay = prefs.getString(KEY_LAST_DAY, "")
         val todayCount = if (lastDay == today) prefs.getInt(KEY_TODAY_MESSAGES, 0) else 0
+
+        var windowStart = prefs.getLong(KEY_IMAGE_WINDOW_START_MS, 0L)
+        var windowUsed = prefs.getInt(KEY_WINDOW_IMAGES_USED, 0)
+        if (windowStart > 0L && nowMs - windowStart >= IMAGE_LIMIT_RESET_MS) {
+            windowStart = 0L
+            windowUsed = 0
+            prefs.edit()
+                .putLong(KEY_IMAGE_WINDOW_START_MS, 0L)
+                .putInt(KEY_WINDOW_IMAGES_USED, 0)
+                .apply()
+        }
+        val remainingMs = if (windowStart > 0L && windowUsed > 0) {
+            (IMAGE_LIMIT_RESET_MS - (nowMs - windowStart)).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+
         return UsageStats(
             totalMessages = prefs.getInt(KEY_TOTAL_MESSAGES, 0),
             messagesToday = todayCount,
             totalImages = prefs.getInt(KEY_TOTAL_IMAGES, 0),
+            windowImagesUsed = windowUsed,
+            resetRemainingMillis = remainingMs,
             videosCreated = prefs.getInt(KEY_VIDEOS_CREATED, 0),
         )
     }
 
-    fun recordMessage(hasImage: Boolean): UsageStats {
+    fun recordMessage(hasImage: Boolean, nowMs: Long = System.currentTimeMillis()): UsageStats {
         val today = todayKey()
         val lastDay = prefs.getString(KEY_LAST_DAY, "")
         val todayCount = if (lastDay == today) prefs.getInt(KEY_TODAY_MESSAGES, 0) + 1 else 1
         val totalMsg = prefs.getInt(KEY_TOTAL_MESSAGES, 0) + 1
         val totalImg = prefs.getInt(KEY_TOTAL_IMAGES, 0) + if (hasImage) 1 else 0
+
+        var windowStart = prefs.getLong(KEY_IMAGE_WINDOW_START_MS, 0L)
+        var windowUsed = prefs.getInt(KEY_WINDOW_IMAGES_USED, 0)
+        if (windowStart <= 0L || nowMs - windowStart >= IMAGE_LIMIT_RESET_MS) {
+            windowStart = if (hasImage) nowMs else 0L
+            windowUsed = if (hasImage) 1 else 0
+        } else if (hasImage) {
+            windowUsed += 1
+        }
+
         prefs.edit()
             .putString(KEY_LAST_DAY, today)
             .putInt(KEY_TODAY_MESSAGES, todayCount)
             .putInt(KEY_TOTAL_MESSAGES, totalMsg)
             .putInt(KEY_TOTAL_IMAGES, totalImg)
+            .putLong(KEY_IMAGE_WINDOW_START_MS, windowStart)
+            .putInt(KEY_WINDOW_IMAGES_USED, windowUsed)
             .apply()
-        return getUsageStats()
+        return getUsageStats(nowMs)
     }
 
     fun recordVideoCreated(): UsageStats {

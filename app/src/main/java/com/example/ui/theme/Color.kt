@@ -5,7 +5,7 @@ import androidx.compose.ui.graphics.Color
 // Obsidian Dark Palette inspired by Viquis UI
 val ObsidianBlack = Color(0xFF000000)
 val SurfaceElevated = Color(0xFF141416)
-val SurfaceButton = Color(0xFF1A1A1E)
+val SurfaceButton = Color(0xFF161618)
 val SurfaceBubble = Color(0xFF202026)
 val SurfaceSheet = Color(0xFF121215)
 val OutlineHairline = Color(0xFF2B2B32)

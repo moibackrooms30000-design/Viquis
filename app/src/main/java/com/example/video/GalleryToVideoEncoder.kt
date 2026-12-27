@@ -47,6 +47,8 @@ data class VideoExportRequest(
     val aspect: VideoAspect,
     val secondsPerSlide: Int,
     val titleOverlay: String,
+    val preserveOriginal: Boolean = true,
+    val isFrutinovela: Boolean = false,
 )
 
 data class VideoExportResult(
@@ -76,13 +78,12 @@ object GalleryToVideoEncoder {
         val width = request.aspect.width
         val height = request.aspect.height
         val framesPerSlide = max(FPS, request.secondsPerSlide * FPS)
-        val totalFrames = request.imageUris.size * framesPerSlide
 
-        val bitmaps = request.imageUris.mapNotNull { uri ->
-            decodeScaledBitmap(context, uri, width, height)
-        }
-        require(bitmaps.isNotEmpty()) { "No se pudieron leer las imágenes seleccionadas." }
+        // Validate URIs up front without keeping all decoded bitmaps in RAM (supports unlimited photos safely)
+        val validUris = request.imageUris.filter { uri -> canDecodeImage(context, uri) }
+        require(validUris.isNotEmpty()) { "No se pudieron leer las imágenes seleccionadas." }
 
+        val totalFrames = validUris.size * framesPerSlide
         val cacheDir = File(context.cacheDir, "videos").apply { mkdirs() }
         val tempFile = File(cacheDir, "viquis_${System.currentTimeMillis()}.mp4")
 
@@ -117,7 +118,7 @@ object GalleryToVideoEncoder {
                 0f,
                 height.toFloat(),
                 Color.TRANSPARENT,
-                Color.argb(190, 0, 0, 0),
+                Color.argb(200, 0, 0, 0),
                 Shader.TileMode.CLAMP,
             )
         }
@@ -125,21 +126,47 @@ object GalleryToVideoEncoder {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            textSize = (min(width, height) * 0.068f)
-            setShadowLayer(12f, 0f, 3f, Color.argb(160, 0, 0, 0))
+            textSize = (min(width, height) * 0.064f)
+            setShadowLayer(12f, 0f, 3f, Color.argb(180, 0, 0, 0))
+        }
+        val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(215, 22, 22, 24)
+        }
+        val badgeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(210, 234, 67, 53)
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+        }
+        val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = (min(width, height) * 0.036f)
         }
         val cleanTitle = request.titleOverlay.trim()
+
+        var currentBitmap: Bitmap? = null
+        var nextBitmap: Bitmap? = null
 
         try {
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
 
             var globalFrame = 0
-            val slideCount = bitmaps.size
+            val slideCount = validUris.size
+
+            currentBitmap = decodeScaledBitmap(context, validUris[0], width, height)
 
             for (slideIndex in 0 until slideCount) {
-                val current = bitmaps[slideIndex]
-                val next = if (slideIndex + 1 < slideCount) bitmaps[slideIndex + 1] else null
+                if (currentBitmap == null) {
+                    currentBitmap = decodeScaledBitmap(context, validUris[slideIndex], width, height)
+                }
+                nextBitmap = if (slideIndex + 1 < slideCount) {
+                    decodeScaledBitmap(context, validUris[slideIndex + 1], width, height)
+                } else {
+                    null
+                }
+                val active = currentBitmap ?: continue
 
                 for (localFrame in 0 until framesPerSlide) {
                     currentCoroutineContext().ensureActive()
@@ -147,22 +174,48 @@ object GalleryToVideoEncoder {
                     val progressInSlide = localFrame.toFloat() / max(1, framesPerSlide - 1).toFloat()
                     canvas.drawColor(Color.BLACK)
 
-                    // Subtle alternating Ken Burns motion
-                    val zoomCurrent = if (slideIndex % 2 == 0) {
-                        1.0f + progressInSlide * 0.07f
-                    } else {
-                        1.07f - progressInSlide * 0.07f
-                    }
                     imagePaint.alpha = 255
-                    drawCenterCropScaled(canvas, current, width, height, zoomCurrent, imagePaint)
+                    if (request.preserveOriginal) {
+                        // Exact uncropped original photo: never alters or crops faces/details
+                        drawFitCenterOriginal(canvas, active, width, height, imagePaint)
+                    } else {
+                        val zoomCurrent = if (slideIndex % 2 == 0) {
+                            1.0f + progressInSlide * 0.07f
+                        } else {
+                            1.07f - progressInSlide * 0.07f
+                        }
+                        drawCenterCropScaled(canvas, active, width, height, zoomCurrent, imagePaint)
+                    }
 
                     // Smooth crossfade to next photo at the end of the slide
-                    if (next != null && localFrame >= framesPerSlide - CROSSFADE_FRAMES) {
+                    if (nextBitmap != null && localFrame >= framesPerSlide - CROSSFADE_FRAMES) {
                         val fadeStep = (localFrame - (framesPerSlide - CROSSFADE_FRAMES) + 1).toFloat() /
                             (CROSSFADE_FRAMES + 1).toFloat()
                         imagePaint.alpha = (fadeStep.coerceIn(0f, 1f) * 255).toInt()
-                        drawCenterCropScaled(canvas, next, width, height, 1.0f, imagePaint)
+                        if (request.preserveOriginal) {
+                            drawFitCenterOriginal(canvas, nextBitmap, width, height, imagePaint)
+                        } else {
+                            drawCenterCropScaled(canvas, nextBitmap, width, height, 1.0f, imagePaint)
+                        }
                         imagePaint.alpha = 255
+                    }
+
+                    if (request.isFrutinovela) {
+                        val label = "FRUTINOVELA · CAP ${slideIndex + 1}"
+                        val textW = badgeTextPaint.measureText(label)
+                        val padH = min(width, height) * 0.036f
+                        val badgeH = badgeTextPaint.textSize * 2.0f
+                        val topY = height * 0.045f
+                        val rect = RectF(
+                            (width - textW) / 2f - padH,
+                            topY,
+                            (width + textW) / 2f + padH,
+                            topY + badgeH,
+                        )
+                        canvas.drawRoundRect(rect, badgeH / 2f, badgeH / 2f, badgeBgPaint)
+                        canvas.drawRoundRect(rect, badgeH / 2f, badgeH / 2f, badgeStrokePaint)
+                        val baseline = rect.centerY() - (badgeTextPaint.descent() + badgeTextPaint.ascent()) / 2f
+                        canvas.drawText(label, width / 2f, baseline, badgeTextPaint)
                     }
 
                     if (cleanTitle.isNotEmpty()) {
@@ -196,6 +249,11 @@ object GalleryToVideoEncoder {
                     globalFrame++
                     onProgress((globalFrame.toFloat() / totalFrames.toFloat()).coerceIn(0f, 0.96f))
                 }
+
+                // Recycle previous slide immediately so memory stays flat for unlimited photo counts
+                runCatching { currentBitmap?.recycle() }
+                currentBitmap = nextBitmap
+                nextBitmap = null
             }
 
             // Signal end of stream
@@ -228,7 +286,8 @@ object GalleryToVideoEncoder {
             }
             runCatching { muxer.release() }
             frameBitmap.recycle()
-            bitmaps.forEach { runCatching { it.recycle() } }
+            runCatching { currentBitmap?.recycle() }
+            runCatching { nextBitmap?.recycle() }
         }
 
         val savedUri = publishVideoToGallery(context, tempFile)
@@ -240,7 +299,7 @@ object GalleryToVideoEncoder {
         onProgress(1f)
         VideoExportResult(
             uri = savedUri,
-            durationSeconds = bitmaps.size * request.secondsPerSlide,
+            durationSeconds = validUris.size * request.secondsPerSlide,
             width = width,
             height = height,
             sizeBytes = fileSize,
@@ -343,6 +402,18 @@ object GalleryToVideoEncoder {
         }
     }
 
+    private fun canDecodeImage(context: Context, uri: Uri): Boolean {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            bounds.outWidth > 0 && bounds.outHeight > 0
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun decodeScaledBitmap(context: Context, uri: Uri, targetW: Int, targetH: Int): Bitmap? {
         return try {
             val resolver = context.contentResolver
@@ -363,6 +434,29 @@ object GalleryToVideoEncoder {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun drawFitCenterOriginal(
+        canvas: Canvas,
+        bitmap: Bitmap,
+        targetW: Int,
+        targetH: Int,
+        paint: Paint,
+    ) {
+        val srcRatio = bitmap.width.toFloat() / bitmap.height.toFloat()
+        val dstRatio = targetW.toFloat() / targetH.toFloat()
+        val drawW: Float
+        val drawH: Float
+        if (srcRatio > dstRatio) {
+            drawW = targetW.toFloat()
+            drawH = drawW / srcRatio
+        } else {
+            drawH = targetH.toFloat()
+            drawW = drawH * srcRatio
+        }
+        val left = (targetW - drawW) / 2f
+        val top = (targetH - drawH) / 2f
+        canvas.drawBitmap(bitmap, null, RectF(left, top, left + drawW, top + drawH), paint)
     }
 
     private fun drawCenterCropScaled(

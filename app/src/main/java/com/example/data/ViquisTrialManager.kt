@@ -8,7 +8,8 @@ private const val KEY_TRIAL_STARTED_AT = "trial_started_at"
 private const val KEY_TRIAL_IMAGES_USED = "trial_images_used"
 private const val KEY_TRIAL_EXPIRED = "trial_expired"
 
-private const val TRIAL_DURATION_MS = 3L * 24L * 60L * 60L * 1000L
+const val TRIAL_DURATION_DAYS = 4
+private const val TRIAL_DURATION_MS = TRIAL_DURATION_DAYS.toLong() * 24L * 60L * 60L * 1000L
 const val TRIAL_IMAGE_LIMIT = 100
 
 enum class TrialStatus {
@@ -23,6 +24,9 @@ data class TrialUiState(
     val imagesLimit: Int = TRIAL_IMAGE_LIMIT,
     val remainingMillis: Long = TRIAL_DURATION_MS,
 ) {
+    val imagesUsed: Int
+        get() = max(0, imagesLimit - imagesRemaining)
+
     val timeRemainingLabel: String
         get() {
             val totalHours = max(0L, remainingMillis / (60L * 60L * 1000L))

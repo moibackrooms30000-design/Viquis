@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
@@ -53,6 +54,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.FREE_PLAN_IMAGE_LIMIT
+import com.example.data.MemoryUiState
+import com.example.data.TRIAL_DURATION_DAYS
 import com.example.data.TrialStatus
 import com.example.data.TrialUiState
 import com.example.data.UsageStats
@@ -86,12 +89,14 @@ fun ViquisSettingsSheet(
     availableVoices: List<DeviceVoiceOption>,
     usageStats: UsageStats,
     trialState: TrialUiState,
+    memoryState: MemoryUiState,
     onSelectPreset: (VoicePreset) -> Unit,
     onSelectDeviceVoice: (String?) -> Unit,
     onSpeechRateChange: (Float) -> Unit,
     onPitchChange: (Float) -> Unit,
     onToggleAutoSpeak: () -> Unit,
     onTestVoice: () -> Unit,
+    onOpenMemory: () -> Unit,
     onOpenPlans: () -> Unit,
     onOpenSafetyGuide: () -> Unit,
     onDismiss: () -> Unit,
@@ -99,9 +104,9 @@ fun ViquisSettingsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val activePlanLabel = when (trialState.status) {
-        TrialStatus.ACTIVE -> "Prueba 3 días gratis"
-        TrialStatus.NOT_STARTED -> "Gratis (prueba disponible)"
-        TrialStatus.EXPIRED -> "Plan Gratis"
+        TrialStatus.ACTIVE -> "Prueba $TRIAL_DURATION_DAYS días gratis"
+        TrialStatus.NOT_STARTED -> "Plan Gratis ($FREE_PLAN_IMAGE_LIMIT img · prueba disponible)"
+        TrialStatus.EXPIRED -> "Plan Gratis ($FREE_PLAN_IMAGE_LIMIT img)"
     }
     val activeLimit = if (trialState.status == TrialStatus.ACTIVE) {
         trialState.imagesLimit
@@ -111,7 +116,7 @@ fun ViquisSettingsSheet(
     val imagesUsedShown = if (trialState.status == TrialStatus.ACTIVE) {
         trialState.imagesLimit - trialState.imagesRemaining
     } else {
-        usageStats.totalImages
+        usageStats.windowImagesUsed
     }
     val imagesRemaining = max(0, activeLimit - imagesUsedShown)
     val imageProgress = (imagesUsedShown.toFloat() / max(1, activeLimit).toFloat()).coerceIn(0f, 1f)
@@ -207,7 +212,11 @@ fun ViquisSettingsSheet(
                             .clip(CircleShape),
                     )
                     Text(
-                        text = "Te quedan $imagesRemaining imágenes en tu límite actual.",
+                        text = if (trialState.status == TrialStatus.ACTIVE) {
+                            "Te quedan $imagesRemaining imágenes en tu prueba (${trialState.timeRemainingLabel})."
+                        } else {
+                            "Te quedan $imagesRemaining imágenes · ${usageStats.resetTimeLabel}."
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = TextTertiary,
                     )
@@ -258,6 +267,57 @@ fun ViquisSettingsSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Ver planes y límites", color = TextPrimary)
+                }
+            }
+
+            // Connected Memory shortcut card (ChatGPT / Gemini)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = SurfaceElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        if (memoryState.isConnected && memoryState.enabled) {
+                            ViquisGreen.copy(alpha = 0.5f)
+                        } else {
+                            OutlineSubtle
+                        },
+                        RoundedCornerShape(18.dp),
+                    )
+                    .clickable {
+                        onDismiss()
+                        onOpenMemory()
+                    }
+                    .testTag("settings_memory_row"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Psychology,
+                        contentDescription = null,
+                        tint = if (memoryState.isConnected) ViquisGreen else ViquisSkyBlue,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Memoria con ChatGPT o Gemini",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                        )
+                        Text(
+                            text = if (memoryState.isConnected) {
+                                "Conectada: ${memoryState.connectedProvider.label} (${memoryState.entries.size} recuerdos)"
+                            } else {
+                                "Conecta tus recuerdos para que Viquis te conozca mejor"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (memoryState.isConnected) ViquisGreen else TextSecondary,
+                        )
+                    }
                 }
             }
 

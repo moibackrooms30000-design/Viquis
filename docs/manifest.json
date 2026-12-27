@@ -1,0 +1,18 @@
+{
+  "name": "Viquis",
+  "short_name": "Viquis",
+  "description": "Asistente Viquis en español con tema negro puro, memoria, voces y galería a video.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "./logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

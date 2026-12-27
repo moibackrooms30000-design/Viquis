@@ -46,6 +46,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.FREE_PLAN_IMAGE_LIMIT
+import com.example.data.TRIAL_DURATION_DAYS
 import com.example.data.TrialStatus
 import com.example.data.TrialUiState
 import com.example.ui.theme.ObsidianBlack
@@ -85,7 +87,7 @@ private val ViquisPlans = listOf(
         annualTotalNote = "Sin costo",
         accent = ViquisSlate,
         features = listOf(
-            "40 imágenes incluidas",
+            "60 imágenes cada 24 horas",
             "Chat con personalidad Viquis y modos estándar",
             "Galería a video básico (hasta 4 fotos)",
             "Historial guardado en tu dispositivo",
@@ -159,6 +161,8 @@ private val ViquisPlans = listOf(
 @Composable
 fun ViquisProSheet(
     trialState: TrialUiState,
+    imagesUsedInWindow: Int,
+    resetLabel: String,
     onActivateTrial: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -214,7 +218,76 @@ fun ViquisProSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 3-day free trial (100 images) — disappears permanently once expired or depleted
+            // Always-visible image quota meter showing exact current usage
+            val activeLimit = if (trialState.status == TrialStatus.ACTIVE) {
+                trialState.imagesLimit
+            } else {
+                FREE_PLAN_IMAGE_LIMIT
+            }
+            val currentUsed = if (trialState.status == TrialStatus.ACTIVE) {
+                trialState.imagesUsed
+            } else {
+                imagesUsedInWindow
+            }
+            val currentRemaining = (activeLimit - currentUsed).coerceAtLeast(0)
+            val usageRatio = (currentUsed.toFloat() / activeLimit.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = SurfaceElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, OutlineSubtle, RoundedCornerShape(18.dp))
+                    .testTag("plans_image_usage_card"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (trialState.status == TrialStatus.ACTIVE) {
+                                "Uso en prueba gratis"
+                            } else {
+                                "Tu uso de imágenes (Gratis)"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary,
+                        )
+                        Text(
+                            text = "$currentUsed / $activeLimit",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = if (usageRatio > 0.85f) ViquisAmber else ViquisSkyBlue,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { usageRatio },
+                        color = if (usageRatio > 0.85f) ViquisAmber else ViquisSkyBlue,
+                        trackColor = SurfaceBubble,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(CircleShape),
+                    )
+                    Text(
+                        text = if (trialState.status == TrialStatus.ACTIVE) {
+                            "Te quedan $currentRemaining imágenes · ${trialState.timeRemainingLabel}."
+                        } else {
+                            "Te quedan $currentRemaining imágenes de $activeLimit · $resetLabel."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 3–4 day free trial (100 images) — disappears permanently once expired or depleted
             when (trialState.status) {
                 TrialStatus.NOT_STARTED -> {
                     Surface(
@@ -250,13 +323,13 @@ fun ViquisProSheet(
                                     )
                                 }
                                 Text(
-                                    text = "3 días gratis",
+                                    text = "3–4 días gratis",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = TextPrimary,
                                 )
                             }
                             Text(
-                                text = "Prueba Viquis gratis durante 3 días con ${trialState.imagesLimit} imágenes incluidas. Al terminar el plazo o agotar las imágenes, esta opción desaparece.",
+                                text = "Prueba Viquis gratis hasta $TRIAL_DURATION_DAYS días con ${trialState.imagesLimit} imágenes incluidas. Al vencer el plazo o agotar las imágenes, esta opción desaparece para siempre.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                             )
@@ -273,7 +346,7 @@ fun ViquisProSheet(
                                     .testTag("activate_trial_button"),
                             ) {
                                 Text(
-                                    text = "Activar 3 días gratis (100 imágenes)",
+                                    text = "Activar 3–4 días gratis (100 imágenes)",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 )
                             }

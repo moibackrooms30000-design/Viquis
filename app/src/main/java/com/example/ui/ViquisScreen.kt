@@ -55,6 +55,8 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
@@ -96,7 +98,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.AppConnectorAction
 import com.example.data.ConnectedAppTool
+import com.example.data.FREE_PLAN_IMAGE_LIMIT
 import com.example.data.GenerationState
+import com.example.data.TrialStatus
 import com.example.data.UiMessage
 import com.example.data.ViquisMode
 import com.example.data.ViquisStarters
@@ -109,6 +113,7 @@ import com.example.ui.components.ViquisConnectedAppsSheet
 import com.example.ui.components.ViquisHistorySheet
 import com.example.ui.components.ViquisLogoMark
 import com.example.ui.components.ViquisMarkdownText
+import com.example.ui.components.ViquisMemorySheet
 import com.example.ui.components.ViquisModesSheet
 import com.example.ui.components.ViquisNotesSheet
 import com.example.ui.components.DeviceVoiceOption
@@ -147,6 +152,7 @@ private enum class ActiveSheet {
     PRO,
     VIDEO_STUDIO,
     SETTINGS,
+    MEMORY,
 }
 
 @Composable
@@ -169,6 +175,46 @@ fun ViquisScreen(viewModel: ViquisViewModel) {
     val trialState by viewModel.trialState.collectAsStateWithLifecycle()
     val voiceSettings by viewModel.voiceSettings.collectAsStateWithLifecycle()
     val usageStats by viewModel.usageStats.collectAsStateWithLifecycle()
+    val memoryState by viewModel.memoryState.collectAsStateWithLifecycle()
+    val banState by viewModel.banState.collectAsStateWithLifecycle()
+    val blockedWordNotice by viewModel.blockedWordNotice.collectAsStateWithLifecycle()
+
+    // Tick every second while temporary ban is active
+    LaunchedEffect(banState.isBanned, banState.bannedUntilMs) {
+        while (banState.isBanned) {
+            kotlinx.coroutines.delay(1_000L)
+            viewModel.refreshBanState()
+        }
+    }
+
+    // Auto-dismiss live forbidden word warning pill
+    LaunchedEffect(blockedWordNotice) {
+        if (blockedWordNotice != null) {
+            kotlinx.coroutines.delay(3_000L)
+            viewModel.clearBlockedWordNotice()
+        }
+    }
+
+    val activeImageLimit = if (trialState.status == TrialStatus.ACTIVE) {
+        trialState.imagesLimit
+    } else {
+        FREE_PLAN_IMAGE_LIMIT
+    }
+    val activeImagesUsed = if (trialState.status == TrialStatus.ACTIVE) {
+        trialState.imagesUsed
+    } else {
+        usageStats.windowImagesUsed
+    }
+    val activeResetLabel = if (trialState.status == TrialStatus.ACTIVE) {
+        trialState.timeRemainingLabel
+    } else {
+        usageStats.resetTimeLabel
+    }
+    val memoryConnectedLabel = if (memoryState.isConnected && memoryState.enabled) {
+        "${memoryState.connectedProvider.label} · ${memoryState.entries.size} recuerdos"
+    } else {
+        null
+    }
 
     var activeSheet by remember { mutableStateOf<ActiveSheet?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
@@ -453,7 +499,17 @@ fun ViquisScreen(viewModel: ViquisViewModel) {
                         ViquisGreetingHero(
                             selectedMode = selectedMode,
                             selectedTone = selectedTone,
+                            imagesUsed = activeImagesUsed,
+                            imagesLimit = activeImageLimit,
+                            isTrialActive = trialState.status == TrialStatus.ACTIVE,
+                            memoryConnectedLabel = memoryConnectedLabel,
                             onModeBadgeClick = { activeSheet = ActiveSheet.MODES },
+                            onUsageBadgeClick = {
+                                viewModel.refreshTrialState()
+                                activeSheet = ActiveSheet.SETTINGS
+                            },
+                            onSafetyBadgeClick = { activeSheet = ActiveSheet.BRAND },
+                            onOpenMemory = { activeSheet = ActiveSheet.MEMORY },
                             onOpenVideoStudio = { activeSheet = ActiveSheet.VIDEO_STUDIO },
                             onStarterClick = { starter ->
                                 viewModel.sendPrompt(
@@ -543,18 +599,100 @@ fun ViquisScreen(viewModel: ViquisViewModel) {
                         .padding(top = 6.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    blockedWordNotice?.let { notice ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = SurfaceElevated,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, ViquisAmber.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                                .testTag("blocked_word_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = ViquisAmber,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = notice,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextPrimary,
+                                )
+                            }
+                        }
+                    }
+
+                    if (banState.isBanned) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = ErrorContainerDark,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, ViquisRed.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                                .testTag("ban_active_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = ErrorOnContainerDark,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (banState.isAntiCheat) {
+                                            "Sistema antitrampa (${banState.tierLabel})"
+                                        } else {
+                                            "Acceso suspendido (${banState.tierLabel})"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary,
+                                    )
+                                    Text(
+                                        text = if (banState.isAntiCheat) {
+                                            "${banState.reason ?: "Versión modificada detectada."} · Restan ${banState.remainingLabel}"
+                                        } else {
+                                            "Infracción #${banState.strikeCount} · Podrás escribir en ${banState.remainingLabel}"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ErrorOnContainerDark,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     ViquisComposerBar(
                         inputText = inputText,
                         attachment = attachment,
                         isBusy = isBusy,
                         isListening = isListening,
                         onInputChanged = viewModel::onInputChanged,
-                        onAttachClick = { activeSheet = ActiveSheet.ATTACH },
-                        onNotesClick = { activeSheet = ActiveSheet.NOTES },
-                        onVoiceClick = ::onVoiceTrigger,
+                        onAttachClick = {
+                            if (!banState.isBanned) activeSheet = ActiveSheet.ATTACH
+                        },
+                        onNotesClick = {
+                            if (!banState.isBanned) activeSheet = ActiveSheet.NOTES
+                        },
+                        onVoiceClick = {
+                            if (!banState.isBanned) onVoiceTrigger()
+                        },
                         onSendClick = {
                             viewModel.sendPrompt(
                                 onCompletedReply = if (autoSpeak) ::speakText else null,
+                                onStatusMessage = { msg ->
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
                             )
                         },
                         onStopClick = viewModel::stopGeneration,
@@ -562,7 +700,9 @@ fun ViquisScreen(viewModel: ViquisViewModel) {
                     )
 
                     ViquisBottomActionRow(
-                        onVoiceOrbClick = ::onVoiceTrigger,
+                        onVoiceOrbClick = {
+                            if (!banState.isBanned) onVoiceTrigger()
+                        },
                         onConnectAppsClick = { activeSheet = ActiveSheet.APPS },
                         onProClick = { activeSheet = ActiveSheet.PRO },
                     )
@@ -591,6 +731,8 @@ fun ViquisScreen(viewModel: ViquisViewModel) {
         )
 
         ActiveSheet.APPS -> ViquisConnectedAppsSheet(
+            memoryConnectedLabel = memoryConnectedLabel,
+            onOpenMemory = { activeSheet = ActiveSheet.MEMORY },
             onOpenVideoStudio = { activeSheet = ActiveSheet.VIDEO_STUDIO },
             onLaunchTool = ::launchConnectedTool,
             onInsertPrompt = { prompt -> viewModel.onInputChanged(prompt) },
@@ -609,6 +751,9 @@ fun ViquisScreen(viewModel: ViquisViewModel) {
         )
 
         ActiveSheet.ATTACH -> ViquisAttachSheet(
+            imagesUsed = activeImagesUsed,
+            imagesLimit = activeImageLimit,
+            resetLabel = activeResetLabel,
             onPickImage = {
                 photoPickerLauncher.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -625,11 +770,13 @@ fun ViquisScreen(viewModel: ViquisViewModel) {
             LaunchedEffect(Unit) { viewModel.refreshTrialState() }
             ViquisProSheet(
                 trialState = trialState,
+                imagesUsedInWindow = usageStats.windowImagesUsed,
+                resetLabel = usageStats.resetTimeLabel,
                 onActivateTrial = {
                     val activated = viewModel.activateFreeTrial()
                     if (activated) {
                         scope.launch {
-                            snackbarHostState.showSnackbar("Prueba activada: 3 días gratis con 100 imágenes.")
+                            snackbarHostState.showSnackbar("Prueba activada: 3–4 días gratis con 100 imágenes.")
                         }
                     }
                 },
@@ -649,17 +796,32 @@ fun ViquisScreen(viewModel: ViquisViewModel) {
                 availableVoices = availableSpanishVoices,
                 usageStats = usageStats,
                 trialState = trialState,
+                memoryState = memoryState,
                 onSelectPreset = viewModel::selectVoicePreset,
                 onSelectDeviceVoice = viewModel::selectDeviceVoice,
                 onSpeechRateChange = viewModel::updateSpeechRate,
                 onPitchChange = viewModel::updatePitch,
                 onToggleAutoSpeak = viewModel::toggleAutoSpeak,
                 onTestVoice = { speakText(voiceSettings.preset.samplePhrase) },
+                onOpenMemory = { activeSheet = ActiveSheet.MEMORY },
                 onOpenPlans = { activeSheet = ActiveSheet.PRO },
                 onOpenSafetyGuide = { activeSheet = ActiveSheet.BRAND },
                 onDismiss = { activeSheet = null },
             )
         }
+
+        ActiveSheet.MEMORY -> ViquisMemorySheet(
+            memoryState = memoryState,
+            onToggleEnabled = viewModel::setMemoryEnabled,
+            onSelectProvider = viewModel::selectMemoryProvider,
+            onAddEntry = viewModel::addMemoryEntry,
+            onImportText = viewModel::importMemoryText,
+            onImportDocument = viewModel::importMemoryDocument,
+            onDeleteEntry = viewModel::deleteMemoryEntry,
+            onClearAll = viewModel::clearAllMemory,
+            onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+            onDismiss = { activeSheet = null },
+        )
         null -> Unit
     }
 }
@@ -668,7 +830,14 @@ fun ViquisScreen(viewModel: ViquisViewModel) {
 private fun ViquisGreetingHero(
     selectedMode: ViquisMode,
     selectedTone: ViquisTone,
+    imagesUsed: Int,
+    imagesLimit: Int,
+    isTrialActive: Boolean,
+    memoryConnectedLabel: String?,
     onModeBadgeClick: () -> Unit,
+    onUsageBadgeClick: () -> Unit,
+    onSafetyBadgeClick: () -> Unit,
+    onOpenMemory: () -> Unit,
     onOpenVideoStudio: () -> Unit,
     onStarterClick: (com.example.data.PromptStarter) -> Unit,
     modifier: Modifier = Modifier,
@@ -694,42 +863,108 @@ private fun ViquisGreetingHero(
             color = TextSecondary,
             textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                onClick = onModeBadgeClick,
+                shape = RoundedCornerShape(24.dp),
+                color = SurfaceElevated,
+                modifier = Modifier
+                    .border(1.dp, OutlineSubtle, RoundedCornerShape(24.dp))
+                    .testTag("active_mode_pill"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(selectedMode.accent),
+                    )
+                    Text(
+                        text = selectedTone.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = TextTertiary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onUsageBadgeClick,
+                shape = RoundedCornerShape(24.dp),
+                color = SurfaceElevated,
+                modifier = Modifier
+                    .border(
+                        1.dp,
+                        if (isTrialActive) ViquisGreen.copy(alpha = 0.5f) else OutlineSubtle,
+                        RoundedCornerShape(24.dp),
+                    )
+                    .testTag("hero_image_usage_pill"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PhotoLibrary,
+                        contentDescription = null,
+                        tint = if (isTrialActive) ViquisGreen else ViquisSkyBlue,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = "$imagesUsed / $imagesLimit img",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (isTrialActive) ViquisGreen else TextPrimary,
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Compact visible safety guidelines pill
         Surface(
-            onClick = onModeBadgeClick,
-            shape = RoundedCornerShape(24.dp),
-            color = SurfaceElevated,
+            onClick = onSafetyBadgeClick,
+            shape = RoundedCornerShape(18.dp),
+            color = SurfaceElevated.copy(alpha = 0.85f),
             modifier = Modifier
-                .border(1.dp, OutlineSubtle, RoundedCornerShape(24.dp))
-                .testTag("active_mode_pill"),
+                .border(1.dp, ViquisAmber.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                .testTag("hero_safety_pill"),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(selectedMode.accent),
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = ViquisAmber,
+                    modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = "${selectedMode.title} · ${selectedTone.label}",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "Lineamientos de seguridad activos",
+                    style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = null,
-                    tint = TextTertiary,
-                    modifier = Modifier.size(14.dp),
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         Row(
             modifier = Modifier
@@ -738,6 +973,36 @@ private fun ViquisGreetingHero(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Spacer(modifier = Modifier.width(4.dp))
+            Surface(
+                onClick = onOpenMemory,
+                shape = RoundedCornerShape(22.dp),
+                color = SurfaceButton,
+                modifier = Modifier
+                    .border(
+                        1.dp,
+                        if (memoryConnectedLabel != null) ViquisGreen.copy(alpha = 0.6f) else ViquisSkyBlue.copy(alpha = 0.55f),
+                        RoundedCornerShape(22.dp),
+                    )
+                    .testTag("starter_memory_chip"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Psychology,
+                        contentDescription = null,
+                        tint = if (memoryConnectedLabel != null) ViquisGreen else ViquisSkyBlue,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = if (memoryConnectedLabel != null) "Memoria activa" else "Memoria IA",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                }
+            }
             Surface(
                 onClick = onOpenVideoStudio,
                 shape = RoundedCornerShape(22.dp),
